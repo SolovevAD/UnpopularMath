@@ -186,3 +186,33 @@ section.page.active { display: block; animation: fadeIn 0.3s ease; }
 @media (min-width: 769px) {
     .sidebar-toggle, .sidebar-overlay { display: none; }
 }
+/* --- Стили для авторов и доверия --- */
+.form-group {
+    margin-bottom: 15px;
+}
+.form-group label {
+    display: block;
+    margin-bottom: 5px;
+    font-weight: bold;
+}
+.form-group input, .form-group textarea {
+    width: 100%;
+    padding: 8px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-family: inherit;
+}
+[data-theme="dark"] .form-group input, 
+[data-theme="dark"] .form-group textarea {
+    background-color: #1e293b;
+    color: white;
+    border-color: #475569;
+}
+.btn-small.green {
+    background-color: #10b981;
+    color: white;
+}
+.btn-small.red {
+    background-color: #ef4444;
+    color: white;
+}

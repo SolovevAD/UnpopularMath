@@ -179,3 +179,164 @@ function renderModuleSidebar(mod, currentLessonId) {
         <div class="progress-bar"><div class="progress-bar-fill" style="width:${total>0?Math.round(done/total*100):0}%"></div></div>
         <button class="aside-btn reset" onclick="resetProgress()">Сбросить</button></section>`;
 }
+
+async function renderProfilePage(targetUid, isOwnProfile) {
+    if (typeof getUserProfileData !== 'function') {
+        return '<p style="color:red">Ошибка: функция getUserProfileData не найдена (проверьте moderator.js)</p>';
+    }
+    
+    const data = await getUserProfileData(targetUid);
+    const user = data.userObj || { name: 'Пользователь', email: '' };
+    
+    let completedCourses = 0;
+    MODULES.forEach(mod => {
+        if (mod.status === 'available' && mod.lessons) {
+            const allDone = mod.lessons.every(l => userProgress[l.id]);
+            if (allDone) completedCourses++;
+        }
+    });
+
+    let favoritesHtml = '<p style="color:#64748b;">У вас пока нет избранных курсов.</p>';
+    if (isOwnProfile && data.favorites && data.favorites.length > 0) {
+        favoritesHtml = '<div class="favorites-grid">';
+        data.favorites.forEach(modId => {
+            const mod = MODULES.find(m => m.id === modId);
+            if (mod) {
+                favoritesHtml += `
+                    <div class="favorite-card">
+                        <h4>${mod.icon} ${mod.title}</h4>
+                        <button class="btn btn-secondary" style="margin-top:10px; font-size:12px; padding: 5px 10px;" onclick="switchPage('module-${mod.id}')">Перейти</button>
+                    </div>
+                `;
+            }
+        });
+        favoritesHtml += '</div>';
+    }
+
+    let commentsHtml = '';
+    if (data.userComments && data.userComments.length > 0) {
+        commentsHtml = '<div class="profile-comments-list">';
+        data.userComments.forEach(c => {
+            const type = c.targetType === 'module' ? 'Отзыв на модуль' : 'Комментарий';
+            const status = c.status === 'approved' ? '✅ Одобрено' : (c.status === 'rejected' ? '❌ Отклонено' : '⏳ На модерации');
+            const link = c.targetType === 'module' ? `module-${c.targetId}` : `lesson-${c.targetId}`;
+            
+            commentsHtml += `
+                <div class="profile-comment-item" onclick="switchPage('${link}')" style="position:relative;">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                        <span style="font-weight:bold; color:var(--accent-color);">${type}</span>
+                        <span style="font-size:0.85em; color:#64748b;">${status}</span>
+                    </div>
+                    <div class="comment-text" style="padding-bottom: 20px;">${c.text}</div>
+                    <button class="btn-small red" style="position:absolute; bottom:10px; right:10px; margin:0;" onclick="event.stopPropagation(); deleteComment('${c.id}', true)">Удалить</button>
+                </div>
+            `;
+        });
+        commentsHtml += '</div>';
+    } else {
+        commentsHtml = '<p style="color:#64748b;">Пока нет отзывов или комментариев.</p>';
+    }
+
+    const defaultAvatar = 'https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg';
+    const emailHtml = isOwnProfile ? `<p style="color:#64748b;">${user.email || ''}</p>` : '';
+
+    return `
+        <div class="profile-header">
+            <img src="${user.picture || defaultAvatar}" alt="Avatar" class="profile-avatar" onerror="this.src='${defaultAvatar}'">
+            <div>
+                <h2 style="margin-bottom:5px;">${user.name || 'Пользователь'}</h2>
+                ${emailHtml}
+                <div class="profile-karma">🌟 Карма: ${data.karma}</div>
+            </div>
+        </div>
+        
+        <div class="profile-stats-grid">
+            <div class="stat-card">
+                <div class="stat-number">${completedCourses}</div>
+                <div class="stat-label">Курсов пройдено</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number">${data.userComments ? data.userComments.length : 0}</div>
+                <div class="stat-label">Всего отзывов</div>
+            </div>
+        </div>
+
+        <div class="profile-section">
+            <h3>⭐ Избранные курсы</h3>
+            ${favoritesHtml}
+        </div>
+
+        <div class="profile-section">
+            <h3>📝 Отзывы и комментарии</h3>
+            ${commentsHtml}
+        </div>
+    `;
+}
+
+function renderAuthorDashboard() {
+    if (!currentUser || (!currentUser.isAuthor && !isModerator)) {
+        return '<p>У вас нет прав автора.</p>';
+    }
+
+    return `
+        <h2>✍️ Панель автора</h2>
+        <p>Здесь вы можете создавать новые модули и занятия. ${currentUser.isTrusted ? '<strong style="color:#10b981">У вас доверительные права: контент публикуется без модерации.</strong>' : 'Контент будет отправлен на проверку модератору.'}</p>
+        
+        <div class="profile-section" style="max-width: 800px;">
+            <h3>Создать новый урок</h3>
+            <div class="form-group">
+                <label>Название модуля (к которому относится урок):</label>
+                <input type="text" id="author-mod-title" placeholder="Например: Введение в алгоритмы">
+            </div>
+            <div class="form-group">
+                <label>Название урока:</label>
+                <input type="text" id="author-lesson-title" placeholder="Например: Сортировка пузырьком">
+            </div>
+            <div class="form-group">
+                <label>Текст урока (поддерживается HTML):</label>
+                <textarea id="author-lesson-text" rows="10" placeholder="<p>В этом уроке мы разберем...</p>"></textarea>
+            </div>
+            <button class="btn" onclick="submitAuthorContent()">Отправить на публикацию</button>
+            <p id="author-status" style="margin-top:10px; font-weight:bold;"></p>
+        </div>
+    `;
+}
+
+async function submitAuthorContent() {
+    const modTitle = document.getElementById('author-mod-title').value.trim();
+    const lessonTitle = document.getElementById('author-lesson-title').value.trim();
+    const text = document.getElementById('author-lesson-text').value.trim();
+    const statusEl = document.getElementById('author-status');
+
+    if (!modTitle || !lessonTitle || !text) {
+        statusEl.style.color = '#ef4444';
+        statusEl.innerText = 'Заполните все поля!';
+        return;
+    }
+
+    const isApproved = currentUser.isTrusted || isModerator;
+    const { db, collection, addDoc, serverTimestamp } = window.FB;
+
+    try {
+        await addDoc(collection(db, "pending_content"), {
+            type: 'lesson',
+            moduleTitle: modTitle,
+            title: lessonTitle,
+            text: text,
+            author: currentUser.name,
+            authorUid: currentUser.uid,
+            createdAt: serverTimestamp(),
+            status: isApproved ? 'approved' : 'pending'
+        });
+
+        statusEl.style.color = '#10b981';
+        statusEl.innerText = isApproved ? 'Урок успешно опубликован!' : 'Урок отправлен на модерацию.';
+        
+        document.getElementById('author-lesson-title').value = '';
+        document.getElementById('author-lesson-text').value = '';
+    } catch (e) {
+        console.error(e);
+        statusEl.style.color = '#ef4444';
+        statusEl.innerText = 'Ошибка отправки.';
+    }
+}

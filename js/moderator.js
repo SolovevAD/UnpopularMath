@@ -145,6 +145,11 @@ function renderCommentTreeWithContext(comments, parentId, depth) {
         const disA = vote === 'dislike' ? ' active' : '';
         const marginStyle = depth > 0 ? `style="margin-left: 20px; border-left: 2px solid #cbd5e1; padding-left: 15px; margin-top: 10px;"` : `style="margin-top: 10px;"`;
         const replyBtn = currentUser ? `<button class="comment-action-btn" onclick="toggleReplyForm('${c.id}')">Ответить</button>` : '';
+        
+        const deleteBtn = (currentUser && currentUser.uid === c.uid) 
+            ? `<button class="comment-action-btn" style="color:#ef4444; margin-left:auto;" onclick="event.stopPropagation(); deleteComment('${c.id}', false)">Удалить</button>` 
+            : '';
+
         const replyForm = `
             <div class="comment-reply-form" id="reply-form-${c.id}">
                 <textarea id="reply-input-${c.id}" placeholder="Ваш ответ..."></text` + `area>
@@ -153,17 +158,17 @@ function renderCommentTreeWithContext(comments, parentId, depth) {
         `;
         const statusBadge = (isModerator && c.status !== 'approved') ? `<span style="background:#ef4444; color:white; padding:2px 6px; border-radius:4px; font-size:0.7em; margin-left:10px;">${c.status}</span>` : '';
         
-        // Кликабельное имя автора
         const authorLink = `<a href="#user-${c.uid}" onclick="event.stopPropagation()" style="color:var(--accent-color); text-decoration:none; font-weight:bold;">${c.author}</a>`;
 
         return `
             <div class="comment-item" ${marginStyle}>
                 <div class="comment-header"><span>${authorLink}</span> <span>${new Date(c.createdAt?.toDate() || Date.now()).toLocaleDateString()}</span>${statusBadge}</div>
                 <div class="comment-text">${c.text}</div>
-                <div class="comment-actions">
+                <div class="comment-actions" style="display:flex; align-items:center;">
                     <button class="comment-action-btn like ${likeA}" onclick="voteComment('${c.id}', 'like')">👍 <span>${c.likes || 0}</span></button>
                     <button class="comment-action-btn dislike ${disA}" onclick="voteComment('${c.id}', 'dislike')">👎 <span>${c.dislikes || 0}</span></button>
                     ${replyBtn}
+                    ${deleteBtn}
                 </div>
                 ${replyForm}
                 ${renderCommentTreeWithContext(comments, c.id, depth + 1)}
@@ -177,18 +182,45 @@ async function submitComment(targetId, targetType, parentId) {
     const text = input.value.trim();
     if (!text) return alert('Напишите что-нибудь.');
     
+    const isApproved = currentUser.isTrusted || isModerator;
+    const status = isApproved ? 'approved' : 'pending';
+
     const { db, collection, addDoc, serverTimestamp } = window.FB;
     await addDoc(collection(db, "comments"), {
         targetId, targetType, parentId, text, 
         author: currentUser.name, email: currentUser.email, uid: currentUser.uid,
-        createdAt: serverTimestamp(), status: 'pending',
+        createdAt: serverTimestamp(), status: status,
         likes: 0, dislikes: 0
     });
     
     input.value = '';
     if (parentId) toggleReplyForm(parentId);
-    alert('Комментарий отправлен на модерацию.');
+    
+    if (!isApproved) {
+        alert('Комментарий отправлен на модерацию.');
+    } else {
+        alert('Комментарий опубликован!');
+    }
+    
     refreshUI();
+}
+
+async function deleteComment(commentId, fromProfile) {
+    if (!currentUser) return;
+    if (!confirm('Вы уверены, что хотите удалить этот отзыв?')) return;
+
+    const { db, doc, deleteDoc } = window.FB;
+    try {
+        await deleteDoc(doc(db, "comments", commentId));
+        if (fromProfile) {
+            showPage('profile');
+        } else {
+            refreshUI();
+        }
+    } catch(e) {
+        console.error(e);
+        alert('Ошибка удаления. Проверьте правила безопасности Firebase.');
+    }
 }
 
 function toggleReplyForm(id) {
@@ -319,25 +351,129 @@ function renderModeratorUI() {
         <div class="mod-body">
             <div class="mod-tabs">
                 <button class="mod-tab active" onclick="switchModTab('comments', this)">Отзывы</button>
+                <button class="mod-tab" onclick="switchModTab('content', this)">Контент</button>
+                <button class="mod-tab" onclick="switchModTab('users', this)">Пользователи</button>
                 <button class="mod-tab" onclick="switchModTab('drafts', this)">Черновики</button>
             </div>
             <div id="mod-content-comments" class="mod-content active">
                 <p style="margin-bottom:10px;">На модерации:</p>
                 <div id="mod-comments-list">Загрузка...</div>
             </div>
+            <div id="mod-content-content" class="mod-content" style="display:none;">
+                <div id="mod-pending-content-list">Загрузка...</div>
+            </div>
+            <div id="mod-content-users" class="mod-content" style="display:none;">
+                <input type="text" id="user-search" placeholder="Поиск по email..." oninput="loadUsersForModeration()" style="width:100%; margin-bottom:10px; padding:5px;">
+                <div id="mod-users-list">Загрузка...</div>
+            </div>
             <div id="mod-content-drafts" class="mod-content" style="display:none;">
                 <div id="mod-drafts-list"></div>
             </div>
         </div>`;
     document.body.appendChild(panel);
-    loadPendingComments(); renderDraftsList();
+    loadPendingComments(); 
+    loadPendingContent();
+    loadUsersForModeration();
+    renderDraftsList();
 }
 
 function toggleModPanel() { document.getElementById('mod-panel')?.classList.toggle('collapsed'); }
+
 function switchModTab(tab, btn) {
     document.querySelectorAll('.mod-tab').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.mod-content').forEach(c => c.style.display = 'none');
     btn.classList.add('active'); document.getElementById('mod-content-' + tab).style.display = 'block';
+}
+
+/* --- УПРАВЛЕНИЕ ПОЛЬЗОВАТЕЛЯМИ --- */
+async function loadUsersForModeration() {
+    const list = document.getElementById('mod-users-list');
+    if (!list) return;
+    
+    const search = document.getElementById('user-search')?.value.toLowerCase() || '';
+    
+    try {
+        const { db, collection, getDocs } = window.FB;
+        const snap = await getDocs(collection(db, "users"));
+        
+        if (snap.empty) { list.innerHTML = '<p style="color:#94a3b8">Нет пользователей.</p>'; return; }
+        
+        list.innerHTML = snap.docs
+            .map(d => d.data())
+            .filter(u => u.email.toLowerCase().includes(search))
+            .map(u => `
+                <div class="mod-comment" style="display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <strong>${u.name}</strong><br>
+                        <span style="font-size:11px; color:#94a3b8">${u.email}</span>
+                    </div>
+                    <div style="display:flex; gap: 5px;">
+                        <button class="btn-small ${u.isTrusted ? 'green' : ''}" style="${u.isTrusted ? '' : 'background:#cbd5e1; color:black;'}" onclick="toggleUserTrusted('${u.uid}', ${u.isTrusted})">
+                            ${u.isTrusted ? '✅ Доверие' : '❌ Доверие'}
+                        </button>
+                        <button class="btn-small ${u.isAuthor ? 'green' : ''}" style="${u.isAuthor ? '' : 'background:#cbd5e1; color:black;'}" onclick="toggleUserAuthor('${u.uid}', ${u.isAuthor})">
+                            ${u.isAuthor ? '✍️ Автор' : '✍️ Автор'}
+                        </button>
+                    </div>
+                </div>`).join('');
+    } catch (e) {
+        console.error(e);
+        list.innerHTML = '<p style="color:#ef4444">Ошибка доступа.</p>';
+    }
+}
+
+async function toggleUserTrusted(uid, currentStatus) {
+    const { db, doc, updateDoc } = window.FB;
+    await updateDoc(doc(db, "users", uid), { isTrusted: !currentStatus });
+    loadUsersForModeration();
+}
+
+async function toggleUserAuthor(uid, currentStatus) {
+    const { db, doc, updateDoc } = window.FB;
+    await updateDoc(doc(db, "users", uid), { isAuthor: !currentStatus });
+    loadUsersForModeration();
+}
+
+/* --- УПРАВЛЕНИЕ КОНТЕНТОМ (МОДУЛИ/УРОКИ) --- */
+async function loadPendingContent() {
+    const list = document.getElementById('mod-pending-content-list');
+    if (!list) return;
+    try {
+        const { db, collection, query, where, getDocs } = window.FB;
+        const snap = await getDocs(query(collection(db, "pending_content"), where("status", "==", "pending")));
+        
+        if (snap.empty) { list.innerHTML = '<p style="color:#94a3b8">Нет контента на модерации.</p>'; return; }
+        
+        list.innerHTML = snap.docs.map(d => {
+            const c = d.data();
+            return `<div class="mod-comment">
+                <div style="font-size:11px; color:#94a3b8">${c.type === 'module' ? 'Новый модуль' : 'Новый урок'}</div>
+                <strong>${c.title}</strong>
+                <p style="font-size:12px; max-height: 50px; overflow: hidden;">${c.description || c.text}</p>
+                <button class="btn-small green" onclick="approveContent('${d.id}')">✔ Одобрить</button>
+                <button class="btn-small red" onclick="rejectContent('${d.id}')">✖ Отклонить</button>
+            </div>`;
+        }).join('');
+    } catch (e) {
+        console.error(e);
+        list.innerHTML = '<p style="color:#ef4444">Ошибка загрузки контента.</p>';
+    }
+}
+
+async function approveContent(id) {
+    const { db, doc, getDoc, updateDoc } = window.FB;
+    const snap = await getDoc(doc(db, "pending_content", id));
+    if (snap.exists()) {
+        await updateDoc(doc(db, "pending_content", id), { status: 'approved' });
+        alert('Контент одобрен.');
+    }
+    loadPendingContent();
+}
+
+async function rejectContent(id) {
+    const { db, doc, updateDoc } = window.FB;
+    await updateDoc(doc(db, "pending_content", id), { status: 'rejected' });
+    loadPendingContent();
 }
 
 async function loadPendingComments() {
@@ -365,6 +501,7 @@ async function approveComment(id) {
     await updateDoc(doc(db, "comments", id), { status: 'approved' });
     loadPendingComments(); refreshUI();
 }
+
 async function rejectComment(id) {
     const { db, doc, updateDoc } = window.FB;
     await updateDoc(doc(db, "comments", id), { status: 'rejected' });
@@ -466,5 +603,5 @@ async function getUserProfileData(targetUid) {
 
     userComments.sort((a,b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
 
-    return { karma: Math.round(karma), userComments, userObj };
+    return { karma: Math.round(karma), userComments, userObj, favorites: FAVS };
 }

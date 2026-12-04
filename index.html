@@ -7,7 +7,6 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-
     <header>
         <div class="header-top">
             <h1>Мир Чисел</h1>
@@ -41,6 +40,10 @@
 
             <section id="page-profile" class="page">
                 <div id="profile-content"></div>
+            </section>
+
+            <section id="page-author" class="page">
+                <div id="author-content"></div>
             </section>
 
             <section id="page-tools-numeral-systems" class="page">
@@ -122,23 +125,14 @@
         </section>
     </footer>
 
-    <!-- 1. Firebase -->
     <script type="module" src="js/db.js"></script>
-    
-    <!-- 2. Реестр модулей -->
     <script src="js/modules.js"></script>
-    
-    <!-- 3. Загрузчик курсов (ОБЯЗАТЕЛЬНО ДО renderer и script) -->
     <script src="courses/course-loader.js"></script>
-    
-    <!-- 4. Отрисовка и тренажеры -->
     <script src="js/renderer.js"></script>
     <script src="courses/quantum-diagrams.js"></script>
     <script src="courses/quantum-gates-trainer.js"></script>
     <script src="courses/logic-trainer.js"></script>
     <script src="courses/graphs-trainer.js"></script>
-    
-    <!-- 5. Авторизация, модератор и главный роутер -->
     <script src="js/auth.js"></script>
     <script src="js/moderator.js"></script>
     <script src="js/script.js"></script>

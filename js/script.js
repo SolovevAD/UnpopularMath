@@ -106,6 +106,17 @@ async function showPage(pageId) {
         }
     }
 
+    if (pageId === 'author') {
+        const target = document.getElementById('page-author');
+        if (target) {
+            if (typeof renderAuthorDashboard === 'function') {
+                target.innerHTML = renderAuthorDashboard();
+            } else {
+                target.innerHTML = '<p>Ошибка: функция рендера не найдена.</p>';
+            }
+        }
+    }
+
     if (pageId === 'profile' || pageId.indexOf('user-') === 0) {
         let targetUid = currentUser ? currentUser.uid : null;
         let isOwn = true;
